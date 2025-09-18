@@ -208,11 +208,21 @@ sub configure_selfreg {
     C4::Context->set_preference('PatronSelfRegistration', 1);
     C4::Context->set_preference('PatronSelfRegistrationDefaultCategory', 'SELFREG');
     my $dbh = C4::Context->dbh;
-    $dbh->do(q|INSERT INTO categories ( categorycode, description, enrolmentperiod, enrolmentfee, reservefee, hidelostitems, category_type
-    | . ( $VERSION >= '31700004' ? ', default_privacy' : '' ) . q|
-    ) VALUES ( 'SELFREG', 'Self registration', 99, 0, 0, 0, 'A'
-    | . ( $VERSION >= '31700004' ? ', "default"' : '' ) . q|
-    )|);
+
+    # Check if reservefee column exists
+    my $has_reservefee = $dbh->selectrow_arrayref("SHOW COLUMNS FROM categories LIKE 'reservefee'");
+
+    my $columns = "categorycode, description, enrolmentperiod, enrolmentfee"
+                . ($has_reservefee ? ", reservefee" : "")
+                . ", hidelostitems, category_type"
+                . ( $VERSION >= '31700004' ? ', default_privacy' : '' );
+
+    my $values = "'SELFREG', 'Self registration', 99, 0"
+               . ($has_reservefee ? ", 0" : "")
+               . ", 0, 'A'"
+               . ( $VERSION >= '31700004' ? ', "default"' : '' );
+
+    $dbh->do("INSERT INTO categories ( $columns ) VALUES ( $values )");
 }
 
 sub configure_selfcheckout {
