@@ -34,7 +34,7 @@ die "Missing mandatory option 'gitify_dir'" unless $gitify_dir;
 
 my $koha_debian_dir = "$koha_dir/debian";
 
-open my $fh, '<', $koha_debian_dir . '/koha-common.install' or die "Cannnot open file $!";
+open my $fh, '<', $koha_debian_dir . '/koha-core.install' or die "Cannnot open file $!";
 
 while ( my $line = <$fh> ) {
     chomp $line;
