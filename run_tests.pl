@@ -107,7 +107,6 @@ $ci_incremental_runs_report   ||= $ENV{KOHA_CI_INCREMENTAL_RUNS_REPORT}  || '';
 $ci_incremental_runs_repo_url ||= $ENV{KOHA_CI_INCREMENTAL_RUN_REPO_URL} || '';
 
 $prove_cpus = 1 if $prove_cpus < 1;
-my $create_success_file = exists $ENV{RUN_TESTS_AND_EXIT} && $ENV{RUN_TESTS_AND_EXIT} eq 'yes';
 
 pod2usage("Cannot run tests, koha-dir does not seem to be a Koha src directory")
     unless -f "$koha_dir/Koha.pm";
