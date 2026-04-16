@@ -118,6 +118,7 @@ my $env = {
     KOHA_CI_INCREMENTAL_RUNS_TOKEN   => $ci_incremental_runs_token,
     KOHA_CI_INCREMENTAL_RUNS_REPORT  => $ci_incremental_runs_report,
     KOHA_CI_INCREMENTAL_RUN_REPO_URL => $ci_incremental_runs_repo_url,
+    KOHA_PROVE_CPUS                  => $prove_cpus,
     KOHA_NO_TABLE_LOCKS              => 1,
     KOHA_INTRANET_URL                => $intranet_base_url,
     KOHA_OPAC_URL                    => $opac_base_url,
