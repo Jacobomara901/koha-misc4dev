@@ -111,6 +111,7 @@ my @installer_files = qw(
     account_offset_types.sql
     account_credit_types.sql
     account_debit_types.sql
+    record_sources.sql
 );
 
 my (
