@@ -256,15 +256,17 @@ if ( @prove_files ) {
           };
     }
 
-    push @commands, build_prove_command(
-        {
-            env                 => $env,
-            prove_cpus          => $prove_cpus,
-            prove_rules         => \@prove_rules,
-            prove_opts          => \@prove_opts,
-            prove_files         => \@prove_files,
-        }
-    );
+    if (@prove_files){ # If there are remaining files, ie. if not only running one cypress test
+        push @commands, build_prove_command(
+            {
+                env                 => $env,
+                prove_cpus          => $prove_cpus,
+                prove_rules         => \@prove_rules,
+                prove_opts          => \@prove_opts,
+                prove_files         => \@prove_files,
+            }
+        );
+    }
 }
 
 if (   $run_all_tests
