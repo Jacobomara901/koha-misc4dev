@@ -34,7 +34,22 @@ die "Missing mandatory option 'gitify_dir'" unless $gitify_dir;
 
 my $koha_debian_dir = "$koha_dir/debian";
 
-open my $fh, '<', $koha_debian_dir . '/koha-core.install' or die "Cannnot open file $!";
+# Bug 40901 renames koha-common to koha-core and splits the init script out into
+# koha-sysv, so which file to read depends on the branch. Prefer the old name
+# where it is still there, so branches from before the split keep working.
+sub debian_file {
+    my (@candidates) = @_;
+    for my $candidate (@candidates) {
+        return $candidate if -f "$koha_debian_dir/$candidate";
+    }
+    return;
+}
+
+my $install_file = debian_file( 'koha-common.install', 'koha-core.install' )
+    or die "Neither koha-common.install nor koha-core.install found in $koha_debian_dir\n";
+
+open my $fh, '<', "$koha_debian_dir/$install_file"
+    or die "Cannot open $install_file: $!";
 
 while ( my $line = <$fh> ) {
     chomp $line;
@@ -50,19 +65,28 @@ while ( my $line = <$fh> ) {
 
 close $fh;
 
-my $system_files_mapping = {
-    'koha-common.bash-completion' => '/etc/bash_completion.d/koha-common',
-    'koha-common.cron.d'          => '/etc/cron.d/koha-common',
-    'koha-common.cron.daily'      => '/etc/cron.daily/koha-common',
-    'koha-common.cron.hourly'     => '/etc/cron.hourly/koha-common',
-    'koha-common.cron.monthly'    => '/etc/cron.monthly/koha-common',
-    'koha-common.default'         => '/etc/default/koha-common',
-    'koha-common.init'            => '/etc/init.d/koha-common',
-    'koha-common.logrotate'       => '/etc/logrotate.d/koha-common'
-};
+# Same again for the files that are copied into place by name. The destinations
+# keep their koha-common names, which is what the packages in the container and
+# 'service koha-common restart' expect.
+my @system_files = (
+    { from => [ 'koha-common.bash-completion', 'koha-core.bash-completion' ], to => '/etc/bash_completion.d/koha-common' },
+    { from => [ 'koha-common.cron.d',          'koha-core.cron.d'          ], to => '/etc/cron.d/koha-common' },
+    { from => [ 'koha-common.cron.daily',      'koha-core.cron.daily'      ], to => '/etc/cron.daily/koha-common' },
+    { from => [ 'koha-common.cron.hourly',     'koha-core.cron.hourly'     ], to => '/etc/cron.hourly/koha-common' },
+    { from => [ 'koha-common.cron.monthly',    'koha-core.cron.monthly'    ], to => '/etc/cron.monthly/koha-common' },
+    { from => [ 'koha-common.default',         'koha-core.default'         ], to => '/etc/default/koha-common' },
+    { from => [ 'koha-common.init',            'koha-sysv.init'            ], to => '/etc/init.d/koha-common' },
+    { from => [ 'koha-common.logrotate',       'koha-core.logrotate'       ], to => '/etc/logrotate.d/koha-common' },
+);
 
-foreach my $debian_file ( keys %{ $system_files_mapping } ) {
-    my $cmd = "sudo cp $koha_dir/debian/$debian_file " . $system_files_mapping->{ $debian_file };
+foreach my $system_file ( @system_files ) {
+    my $debian_file = debian_file( @{ $system_file->{from} } );
+    unless ($debian_file) {
+        say "Skipping $system_file->{to}, none of ( "
+            . join( ', ', @{ $system_file->{from} } ) . " ) exist";
+        next;
+    }
+    my $cmd = "sudo cp $koha_debian_dir/$debian_file " . $system_file->{to};
     run( command => $cmd, verbose => 1 );
 }
 
