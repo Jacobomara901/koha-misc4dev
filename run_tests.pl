@@ -26,21 +26,20 @@ use Pod::Usage;
 
 our ( $instance, $db_password );
 my (
-    $help,                    $koha_dir,
-    $intranet_base_url,       $opac_base_url,
-    $koha_user,               $koha_pass,
-    $env_path,                $node_path,
-    $selenium_addr,           $selenium_port,
-    $prove_cpus,              $with_coverage,
-    $run_all_tests,           $run_all_perl_tests,
-    $run_light_test_suite,    $run_elastic_tests_only,
-    $run_selenium_tests_only, $run_cypress_tests_only,
-    $run_db_upgrade_only,     $run_db_compare_only,
-    $compare_with,            $run_only,
-    $ci_incremental_runs,
-    $ci_incremental_runs_token,
-    $ci_incremental_runs_report,
-    $ci_incremental_runs_repo_url,
+    $help,                         $koha_dir,
+    $intranet_base_url,            $opac_base_url,
+    $koha_user,                    $koha_pass,
+    $env_path,                     $node_path,
+    $selenium_addr,                $selenium_port,
+    $prove_cpus,                   $prove_exec,
+    $with_coverage,                $run_all_tests,
+    $run_all_perl_tests,           $run_light_test_suite,
+    $run_elastic_tests_only,       $run_selenium_tests_only,
+    $run_cypress_tests_only,       $run_db_upgrade_only,
+    $run_db_compare_only,          $compare_with,
+    $run_only,                     $ci_incremental_runs,
+    $ci_incremental_runs_token,    $ci_incremental_runs_report,
+    $ci_incremental_runs_repo_url, $dont_use_transient_dbs,
 );
 GetOptions(
     'h|help'                  => \$help,
@@ -56,6 +55,7 @@ GetOptions(
     'selenium-addr=s'         => \$selenium_addr,
     'selenium-port=s'         => \$selenium_port,
     'prove-cpus=s'            => \$prove_cpus,
+    'prove-exec=s'            => \$prove_exec,
     'with-coverage'           => \$with_coverage,
     'run-all-tests'           => \$run_all_tests,
     'run-all-perl-tests'      => \$run_all_perl_tests,
@@ -88,23 +88,25 @@ pod2usage("Coverage can only be generated if --run-all-tests is passed")
 pod2usage("Pass a commit id to compare with (--compare-with)")
   if $run_db_compare_only && !$compare_with;
 
-$instance          ||= $ENV{KOHA_INSTANCE}     || 'kohadev';
-$db_password       ||= $ENV{KOHA_DB_PASSWORD}  || 'password';
-$koha_dir          ||=                            '.';
-$intranet_base_url ||= $ENV{KOHA_INTRANET_URL} || 'http://koha:8081';
-$opac_base_url     ||= $ENV{KOHA_OPAC_URL}     || 'http://koha:8080';
-$koha_user         ||= $ENV{KOHA_USER}         || 'koha';
-$koha_pass         ||= $ENV{KOHA_PASS}         || 'koha';
-$env_path          ||= $ENV{PATH};
-$node_path         ||= $ENV{NODE_PATH}         || '/kohadevbox/node_modules';
-$selenium_addr     ||= $ENV{SELENIUM_ADDR}     || 'selenium';
-$selenium_port     ||= $ENV{SELENIUM_PORT}     || 4444;
-$prove_cpus        ||= $ENV{KOHA_PROVE_CPUS}   || ( cpu_count() - 1 );
-$with_coverage     ||= $ENV{COVERAGE}          || 0;
+$instance                     ||= $ENV{KOHA_INSTANCE}                    || 'kohadev';
+$db_password                  ||= $ENV{KOHA_DB_PASSWORD}                 || 'password';
+$koha_dir                     ||= '.';
+$intranet_base_url            ||= $ENV{KOHA_INTRANET_URL}                || 'http://koha:8081';
+$opac_base_url                ||= $ENV{KOHA_OPAC_URL}                    || 'http://koha:8080';
+$koha_user                    ||= $ENV{KOHA_USER}                        || 'koha';
+$koha_pass                    ||= $ENV{KOHA_PASS}                        || 'koha';
+$env_path                     ||= $ENV{PATH};
+$node_path                    ||= $ENV{NODE_PATH}                        || '/kohadevbox/node_modules';
+$selenium_addr                ||= $ENV{SELENIUM_ADDR}                    || 'selenium';
+$selenium_port                ||= $ENV{SELENIUM_PORT}                    || 4444;
+$prove_cpus                   ||= $ENV{KOHA_PROVE_CPUS}                  || ( cpu_count() - 1 );
+$prove_exec                   ||= $ENV{KOHA_PROVE_EXEC}                  || '/kohadevbox/misc4dev/prove_exec.pl';
+$with_coverage                ||= $ENV{COVERAGE}                         || 0;
 $ci_incremental_runs          ||= $ENV{KOHA_CI_INCREMENTAL_RUNS}         || '';
 $ci_incremental_runs_token    ||= $ENV{KOHA_CI_INCREMENTAL_RUNS_TOKEN}   || '';
 $ci_incremental_runs_report   ||= $ENV{KOHA_CI_INCREMENTAL_RUNS_REPORT}  || '';
 $ci_incremental_runs_repo_url ||= $ENV{KOHA_CI_INCREMENTAL_RUN_REPO_URL} || '';
+$dont_use_transient_dbs       ||= $ENV{DONT_USE_TRANSIENT_DBS}           || '';
 
 $prove_cpus = 1 if $prove_cpus < 1;
 
@@ -129,11 +131,18 @@ my $env = {
     SELENIUM_PORT                    => $selenium_port,
     JUNIT_OUTPUT_FILE                => q{junit_main.xml},
     DISABLE_V8_COMPILE_CACHE         => 1,
+    DONT_USE_TRANSIENT_DBS           => $dont_use_transient_dbs,
 };
 
 $CWD = $koha_dir;
 
 my @commands;
+
+my $db_parallelism_rule = 'seq';
+unless ($dont_use_transient_dbs eq 'yes') {
+    $db_parallelism_rule = 'par';
+    push @commands, get_commands_to_rebuild_transient_instances();
+}
 
 if ($with_coverage) {
     push @commands, q{rm -rf cover_db};
@@ -171,7 +180,7 @@ elsif ($run_db_compare_only) {
       get_commands_to_compare_db();
 }
 else {
-    @prove_rules = ( 'par=t/db_dependent/00-strict.t', 'par=xt/tt_tidy.t', 'seq=t/db_dependent/**.t' );
+    @prove_rules = ( 'par=t/db_dependent/00-strict.t', 'par=xt/tt_tidy.t', "$db_parallelism_rule=t/db_dependent/**.t" );
     @prove_opts  = ( '--timer', '--harness=TAP::Harness::JUnit', '--recurse' );
 }
 
@@ -247,6 +256,7 @@ if ( @prove_files ) {
                 {
                     env         => $env,
                     prove_cpus  => $prove_cpus,
+                    prove_exec  => $prove_exec,
                     prove_rules => \@prove_rules,
                     prove_opts  => \@prove_opts,
                     prove_files => ['t/db_dependent/selenium/01-installation.t'],
@@ -261,6 +271,7 @@ if ( @prove_files ) {
             {
                 env                 => $env,
                 prove_cpus          => $prove_cpus,
+                prove_exec          => $prove_exec,
                 prove_rules         => \@prove_rules,
                 prove_opts          => \@prove_opts,
                 prove_files         => \@prove_files,
@@ -329,9 +340,10 @@ if ($with_coverage) {
 $error && die $error;
 
 sub build_prove_command {
-    my ($params)   = @_;
-    my $env        = $params->{env};
-    my $prove_cpus = $params->{prove_cpus};
+    my ($params)    = @_;
+    my $env         = $params->{env};
+    my $prove_cpus  = $params->{prove_cpus};
+    my $prove_exec  = $params->{prove_exec};
     my $prove_rules = $params->{prove_rules} || [];
     my $prove_opts  = $params->{prove_opts}  || [];
     my $prove_files = $params->{prove_files};
@@ -340,6 +352,7 @@ sub build_prove_command {
       . join( ' ', map { $_ . '=' . ( defined $env->{$_} ? $env->{$_} : q{} ) } keys %$env )
       . ' prove '
       . ( $prove_cpus ? "-j $prove_cpus " : "" )
+      . ( $prove_exec ? "--exec $prove_exec " : "" )
       . join( ' ', map { qq{--rules='$_'} } @$prove_rules ) . ' '
       . join( ' ', @$prove_opts ) . ' '
       . join( ' ', @$prove_files ) . ' '
@@ -420,6 +433,14 @@ sub build_cypress_commands {
     return @commands;
 }
 
+sub get_commands_to_rebuild_transient_instances {
+    my $misc4dev_dir = dirname(__FILE__);
+    return (
+        qq{perl $misc4dev_dir/rebuild_transient_instances.pl --op create --count } . ( $prove_cpus + 1 )
+    );
+}
+
+
 sub get_commands_to_reset_db {
     return (
         qq{koha-mysql $instance -e "DROP DATABASE koha_$instance" || true}, # Don't fail if the DB does not exist
@@ -494,7 +515,7 @@ run_tests.pl - Script to run Koha test files
 
 =head1 SYNOPSIS
 
-./run_tests.pl --instance=kohadev --db-password=password --koha-dir=/kohadevbox/koha --intranet-base-url=http://koha:8081 --opac-base-url=http://koha:8080 --koha-user=koha --koha-pass=koha --node-path=/kohadevbox/node_modules --selenium-addr=selenium --selenium-port=4444 [--prove-cpus=4] [--run-all-tests --run-all-perl-tests --run-light-test-suite --run-elastic-tests-only --run-selenium-tests-only --run-only] [--with-coverage]
+./run_tests.pl --instance=kohadev --db-password=password --koha-dir=/kohadevbox/koha --intranet-base-url=http://koha:8081 --opac-base-url=http://koha:8080 --koha-user=koha --koha-pass=koha --node-path=/kohadevbox/node_modules --selenium-addr=selenium --selenium-port=4444 [--prove-cpus=4] [--prove-exec=/kohadevbox/misc4dev/prove_exec.pl] [--run-all-tests --run-all-perl-tests --run-light-test-suite --run-elastic-tests-only --run-selenium-tests-only --run-only] [--with-coverage]
 
 =head1 DESCRIPTION
 
@@ -561,6 +582,11 @@ Can be set using SELENIUM_PORT.
 
 Number of CPUs to use when running the prove command.
 Can be set using KOHA_INSTANCE.
+
+=item B<--prove-exec>
+
+The script to use to wrap any prove job, if you don't want to use prove_exec.pl
+prove passes the present test file in as $ARGV[0], so your script should eventually execute that variable
 
 =item B<--run-all-tests>
 
