@@ -173,6 +173,7 @@ if ($run_db_upgrade_only) {
 } else {
     @prove_rules = ( 'par=t/db_dependent/00-strict.t', 'par=xt/tt_tidy.t', "$db_parallelism_rule=t/db_dependent/**.t" );
     push @prove_rules, 'par=t/**.t', 'par=xt/**.t' if $db_parallelism_rule eq 'par';
+    unshift @prove_rules, 'par=t/00-testcritic.t' if $db_parallelism_rule eq 'par';
     @prove_opts = ( '--timer', '--harness=TAP::Harness::JUnit', '--recurse' );
 }
 
