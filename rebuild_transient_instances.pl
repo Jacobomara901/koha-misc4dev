@@ -16,8 +16,9 @@
 use Modern::Perl;
 
 use Cwd            qw( chdir getcwd );
-use File::Basename qw( basename dirname );
+use File::Basename qw( basename );
 use File::Find;
+use File::Temp qw( tempdir );
 use Getopt::Long;
 use IO::Socket::INET qw( INADDR_LOOPBACK inet_ntoa );
 use IPC::Cmd         qw( run );
@@ -105,7 +106,6 @@ unless ( defined $op && ( $op eq "create" || $op eq "destroy" || $op eq "recreat
 
 srand;
 my $cmd;
-my $pwd = dirname(__FILE__);
 
 speak( "rebuild_transient_instances.pl – Create or destroy temporary Koha instances for test harness", 'HEAD' );
 
@@ -170,6 +170,7 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
     $cmd = qq{koha-indexer --stop $source_instance};
     run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
 
+    my $request_dir = tempdir( CLEANUP => 1 );
     my @created_instances;
     for ( my $i = 0 ; $i < $count ; $i++ ) {
         $ENV{KOHA_INSTANCE} = sprintf 'transientdev_%x', int( rand(268435455) );
@@ -200,7 +201,10 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         run_cmd( $cmd, { sudo => 1 } );
         $cmd =
             qq{koha-create --request-db $instance --passwdfile /etc/koha/passwd_$instance --memcached-servers $memcached_server --elasticsearch-server $elasticsearch_server};
+        my $old_pwd = getcwd();
+        chdir $request_dir;
         run_cmd( $cmd, { sudo => 1 } );
+        chdir $old_pwd;
 
         speak( "Creating empty schema and user", 'INFO2' );
         execute_sql_statement(qq{CREATE DATABASE IF NOT EXISTS `$db_name`});
@@ -266,7 +270,6 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         }
 
         speak( "Running koha-gitify over koha-conf.xml", 'INFO2' );
-        my $old_pwd = getcwd();
         chdir( $build_dir . '/gitify' );
 
         $cmd = qq{./koha-gitify $instance "$build_dir/koha"};
@@ -394,11 +397,8 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
     run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
 
     speak( "Tidying up after creating instances", 'INFO' );
-    my $passwd_files  = join ' ', glob "/etc/koha/passwd_transientdev*";
-    my $request_files = join ' ', glob "$pwd/transientdev*-db-request.txt";
+    my $passwd_files = join ' ', glob "/etc/koha/passwd_transientdev*";
     $cmd = qq{rm -r -f -v $passwd_files};
-    run_cmd( $cmd, { sudo => 1 } );
-    $cmd = qq{rm -f -v $request_files};
     run_cmd( $cmd, { sudo => 1 } );
 
     my %ENV = %OLDENV;
