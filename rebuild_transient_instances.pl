@@ -16,7 +16,7 @@
 use Modern::Perl;
 
 use Cwd            qw( chdir getcwd );
-use File::Basename qw( dirname );
+use File::Basename qw( basename dirname );
 use File::Find;
 use Getopt::Long;
 use IO::Socket::INET qw( INADDR_LOOPBACK inet_ntoa );
