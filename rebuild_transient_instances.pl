@@ -177,6 +177,8 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
     run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
 
     my $request_dir = tempdir( CLEANUP => 1 );
+    symlink '/bin/true', "$request_dir/koha-disable"
+        or die speak( "Cannot create the koha-disable stub: $!", 'ERROR' );
     my @created_instances;
     for ( my $i = 0 ; $i < $count ; $i++ ) {
         $ENV{KOHA_INSTANCE} = sprintf 'transientdev_%x', int( rand(268435455) );
@@ -207,7 +209,7 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         $cmd = qq{cp -v /kohadevbox/templates/koha-conf-site.xml.in /etc/koha/koha-conf-site.xml.in};
         run_cmd( $cmd, { sudo => 1 } );
         $cmd =
-            qq{koha-create --request-db $instance --passwdfile /etc/koha/passwd_$instance --memcached-servers $memcached_server --elasticsearch-server $elasticsearch_server};
+            qq{env PATH=$request_dir:$ENV{PATH} koha-create --request-db $instance --passwdfile /etc/koha/passwd_$instance --memcached-servers $memcached_server --elasticsearch-server $elasticsearch_server};
         my $old_pwd = getcwd();
         chdir $request_dir;
         run_cmd( $cmd, { sudo => 1 } );
@@ -396,10 +398,6 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
 
         speak( "Created transient instance $instance", 'SUCCESS' );
     }
-
-    speak( "Enabling instances", 'INFO' );
-    $cmd = join ' ', 'koha-enable', @created_instances;
-    run_cmd( $cmd, { sudo => 1 } );
 
     speak( "Starting Zebra for instances", 'INFO' );
     $cmd = join ' ', 'koha-zebra --start', @created_instances;
