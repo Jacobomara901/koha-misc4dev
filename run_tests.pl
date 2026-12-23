@@ -72,29 +72,23 @@ GetOptions(
 pod2usage( -verbose => 2 ) if $help;
 
 pod2usage("One and only one run-* parameters must be provided")
-  unless  $run_all_tests
-  xor $run_light_test_suite
-  xor $run_all_perl_tests
-  xor $run_elastic_tests_only
-  xor $run_selenium_tests_only
-  xor $run_cypress_tests_only
-  xor $run_db_upgrade_only
-  xor $run_db_compare_only
-  xor $run_only;
+    unless $run_all_tests xor $run_light_test_suite xor $run_all_perl_tests xor $run_elastic_tests_only
+    xor $run_selenium_tests_only xor $run_cypress_tests_only xor $run_db_upgrade_only xor $run_db_compare_only
+    xor $run_only;
 
 pod2usage("Coverage can only be generated if --run-all-tests is passed")
-  if $with_coverage && !$run_all_tests && !$run_all_perl_tests;
+    if $with_coverage && !$run_all_tests && !$run_all_perl_tests;
 
 pod2usage("Pass a commit id to compare with (--compare-with)")
-  if $run_db_compare_only && !$compare_with;
+    if $run_db_compare_only && !$compare_with;
 
-$instance                     ||= $ENV{KOHA_INSTANCE}                    || 'kohadev';
-$db_password                  ||= $ENV{KOHA_DB_PASSWORD}                 || 'password';
+$instance                     ||= $ENV{KOHA_INSTANCE}    || 'kohadev';
+$db_password                  ||= $ENV{KOHA_DB_PASSWORD} || 'password';
 $koha_dir                     ||= '.';
-$intranet_base_url            ||= $ENV{KOHA_INTRANET_URL}                || 'http://koha:8081';
-$opac_base_url                ||= $ENV{KOHA_OPAC_URL}                    || 'http://koha:8080';
-$koha_user                    ||= $ENV{KOHA_USER}                        || 'koha';
-$koha_pass                    ||= $ENV{KOHA_PASS}                        || 'koha';
+$intranet_base_url            ||= $ENV{KOHA_INTRANET_URL} || 'http://koha:8081';
+$opac_base_url                ||= $ENV{KOHA_OPAC_URL}     || 'http://koha:8080';
+$koha_user                    ||= $ENV{KOHA_USER}         || 'koha';
+$koha_pass                    ||= $ENV{KOHA_PASS}         || 'koha';
 $env_path                     ||= $ENV{PATH};
 $node_path                    ||= $ENV{NODE_PATH}                        || '/kohadevbox/node_modules';
 $selenium_addr                ||= $ENV{SELENIUM_ADDR}                    || 'selenium';
@@ -139,7 +133,7 @@ $CWD = $koha_dir;
 my @commands;
 
 my $db_parallelism_rule = 'seq';
-unless ($dont_use_transient_dbs eq 'yes') {
+unless ( $dont_use_transient_dbs eq 'yes' ) {
     $db_parallelism_rule = 'par';
     push @commands, get_commands_to_rebuild_transient_instances();
 }
@@ -152,12 +146,12 @@ if ( $run_all_tests || $run_all_perl_tests || $run_selenium_tests_only ) {
     push @commands, get_commands_to_reset_db();
 
     push @commands,
-      build_prove_command(
+        build_prove_command(
         {
             env         => $env,
             prove_files => ['t/db_dependent/selenium/00-onboarding.t'],
         }
-      );
+        );
 
     push @commands, get_commands_to_reset_db();
 }
@@ -169,23 +163,20 @@ if ( $run_all_tests || $run_all_perl_tests ) {
 
 my ( @prove_rules, @prove_opts, @prove_files, @cypress_files );
 
-if ( $run_db_upgrade_only ) {
+if ($run_db_upgrade_only) {
     push @commands, get_commands_to_reset_db();
     push @commands, get_commands_to_upgrade_db();
-}
-elsif ($run_db_compare_only) {
+} elsif ($run_db_compare_only) {
     push @commands, get_commands_to_reset_db();
     push @commands,
-      map { { command => $_, abort_on_failure => 1 } }
-      get_commands_to_compare_db();
-}
-else {
+        map { { command => $_, abort_on_failure => 1 } } get_commands_to_compare_db();
+} else {
     @prove_rules = ( 'par=t/db_dependent/00-strict.t', 'par=xt/tt_tidy.t', "$db_parallelism_rule=t/db_dependent/**.t" );
-    @prove_opts  = ( '--timer', '--harness=TAP::Harness::JUnit', '--recurse' );
+    @prove_opts  = ( '--timer',                        '--harness=TAP::Harness::JUnit', '--recurse' );
 }
 
 if ($run_light_test_suite) {
-    @prove_files = map { chomp ; $_ } qx{find t xt -name '*.t' \\
+    @prove_files = map { chomp; $_ } qx{find t xt -name '*.t' \\
                     -not -path "t/db_dependent/www/*" \\
                     -not -path "t/db_dependent/selenium/*" \\
                     -not -path "t/db_dependent/Koha/SearchEngine/Elasticsearch/*" \\
@@ -196,51 +187,49 @@ if ($run_light_test_suite) {
                     -not -path "xt/author/codespell.t" \\
                     -not -path "xt/pl_valid.t" };
     push @prove_opts, '--shuffle';
-}
-elsif ($run_selenium_tests_only) {
-    @prove_files = map { chomp ; $_ } qx{find t/db_dependent/selenium -name '*.t' -not -name '00-onboarding.t' | sort};
-}
-elsif ($run_elastic_tests_only) {
+} elsif ($run_selenium_tests_only) {
+    @prove_files = map { chomp; $_ } qx{find t/db_dependent/selenium -name '*.t' -not -name '00-onboarding.t' | sort};
+} elsif ($run_elastic_tests_only) {
 
     # FIXME This list needs to be improved
     @prove_files = qw(
-      t/Koha/Config.t
-      t/Koha/SearchEngine
-      t/db_dependent/Biblio.t
-      t/db_dependent/Search.t
-      t/db_dependent/Koha/Authorities.t
-      t/db_dependent/Koha/Z3950Responder/GenericSession.t
-      t/db_dependent/Koha/SearchEngine
-      t/db_dependent/Koha_Elasticsearch.t
-      t/db_dependent/SuggestionEngine_ExplodedTerms.t
-      t/SuggestionEngine.t
-      t/SuggestionEngine_AuthorityFile.t
-      t/Koha_SearchEngine_Elasticsearch_Browse.t
+        t/Koha/Config.t
+        t/Koha/SearchEngine
+        t/db_dependent/Biblio.t
+        t/db_dependent/Search.t
+        t/db_dependent/Koha/Authorities.t
+        t/db_dependent/Koha/Z3950Responder/GenericSession.t
+        t/db_dependent/Koha/SearchEngine
+        t/db_dependent/Koha_Elasticsearch.t
+        t/db_dependent/SuggestionEngine_ExplodedTerms.t
+        t/SuggestionEngine.t
+        t/SuggestionEngine_AuthorityFile.t
+        t/Koha_SearchEngine_Elasticsearch_Browse.t
     );
 
     @prove_rules = ('par=**');
-}
-elsif ( $run_all_tests || $run_all_perl_tests ) {
-    @prove_files = map { chomp; $_ } qx{ ( find t/db_dependent/selenium -name '*.t' -not -name '00-onboarding.t' | sort ) ; ( find t xt -name '*.t' -not -path "t/db_dependent/selenium/*" | shuf ) };
-}
-elsif ($run_only) {
+} elsif ( $run_all_tests || $run_all_perl_tests ) {
+    @prove_files = map { chomp; $_ }
+        qx{ ( find t/db_dependent/selenium -name '*.t' -not -name '00-onboarding.t' | sort ) ; ( find t xt -name '*.t' -not -path "t/db_dependent/selenium/*" | shuf ) };
+} elsif ($run_only) {
     push @commands, get_commands_to_reset_db();
     @prove_files = ('t/db_dependent/selenium/01-installation.t');
     if ( $run_only =~ m{\.ts$} ) {
+
         # It is a cypress test
         push @cypress_files, $run_only;
-    }
-    else {
+    } else {
+
         # Assuming it is a perl test
         push @prove_files, $run_only;
     }
 }
 
-if ( $with_coverage ) {
+if ($with_coverage) {
     $env->{PERL5OPT} = q{-MDevel::Cover=-db,/cover_db};
 }
 
-if ( @prove_files ) {
+if (@prove_files) {
     my $found = 0;
     for ( my $i = 0 ; $i < @prove_files ; $i++ ) {
         if ( $prove_files[$i] eq 't/db_dependent/selenium/01-installation.t' ) {
@@ -251,7 +240,7 @@ if ( @prove_files ) {
     }
     if ($found) {
         push @commands,
-          {
+            {
             command => build_prove_command(
                 {
                     env         => $env,
@@ -263,18 +252,18 @@ if ( @prove_files ) {
                 }
             ),
             abort_on_failure => 1
-          };
+            };
     }
 
-    if (@prove_files){ # If there are remaining files, ie. if not only running one cypress test
+    if (@prove_files) {    # If there are remaining files, ie. if not only running one cypress test
         push @commands, build_prove_command(
             {
-                env                 => $env,
-                prove_cpus          => $prove_cpus,
-                prove_exec          => $prove_exec,
-                prove_rules         => \@prove_rules,
-                prove_opts          => \@prove_opts,
-                prove_files         => \@prove_files,
+                env         => $env,
+                prove_cpus  => $prove_cpus,
+                prove_exec  => $prove_exec,
+                prove_rules => \@prove_rules,
+                prove_opts  => \@prove_opts,
+                prove_files => \@prove_files,
             }
         );
     }
@@ -287,12 +276,12 @@ if (   $run_all_tests
     push @commands, qq{koha-mysql $instance -e 'UPDATE systempreferences SET value="1" WHERE variable="RESTBasicAuth"'};
     push @commands, q{flush_memcached};
     push @commands,
-      build_cypress_commands(
+        build_cypress_commands(
         {
             env        => $env,
             spec_files => \@cypress_files,
         }
-      );
+        );
 }
 
 push @commands, qq{koha-shell $instance -c "touch testing.success"};
@@ -301,7 +290,7 @@ sub run_cmd {
     my ($cmd) = @_;
 
     my ( $success, $error_message, $full_buf, $stdout_buf, $stderr_buf ) = run( command => $cmd, verbose => 1 );
-    unless ($with_coverage) { # We want to generate coverage even if there are failures
+    unless ($with_coverage) {    # We want to generate coverage even if there are failures
         die $error_message unless $success;
     }
     return @$stdout_buf;
@@ -348,21 +337,21 @@ sub build_prove_command {
     my $prove_opts  = $params->{prove_opts}  || [];
     my $prove_files = $params->{prove_files};
     return
-        qq{koha-shell $instance -c "}
-      . join( ' ', map { $_ . '=' . ( defined $env->{$_} ? $env->{$_} : q{} ) } keys %$env )
-      . ' prove '
-      . ( $prove_cpus ? "-j $prove_cpus " : "" )
-      . ( $prove_exec ? "--exec $prove_exec " : "" )
-      . join( ' ', map { qq{--rules='$_'} } @$prove_rules ) . ' '
-      . join( ' ', @$prove_opts ) . ' '
-      . join( ' ', @$prove_files ) . ' '
-      . q{"};
+          qq{koha-shell $instance -c "}
+        . join( ' ', map { $_ . '=' . ( defined $env->{$_} ? $env->{$_} : q{} ) } keys %$env )
+        . ' prove '
+        . ( $prove_cpus ? "-j $prove_cpus "     : "" )
+        . ( $prove_exec ? "--exec $prove_exec " : "" )
+        . join( ' ', map { qq{--rules='$_'} } @$prove_rules ) . ' '
+        . join( ' ', @$prove_opts ) . ' '
+        . join( ' ', @$prove_files ) . ' ' . q{"};
 }
 
 sub generate_junit_failure {
     my $date = qx{date --iso-8601=seconds};
     chomp $date;
-    return qq{ echo '<?xml version="1.0" encoding="UTF-8"?><testsuites name="Cypress run" time="0.0000" tests="1" failures="1"><testsuite name="Root Suite" timestamp="$date" tests="0" file="" time="0.0000" failures="1"><testcase name="Executable not found"><failure message="Cypress executable not found." type="AssertionError">Cypress executable not found!</failure></testcase></testsuite></testsuites>' > junit-cypress-exec.xml;};
+    return
+        qq{ echo '<?xml version="1.0" encoding="UTF-8"?><testsuites name="Cypress run" time="0.0000" tests="1" failures="1"><testsuite name="Root Suite" timestamp="$date" tests="0" file="" time="0.0000" failures="1"><testcase name="Executable not found"><failure message="Cypress executable not found." type="AssertionError">Cypress executable not found!</failure></testcase></testsuite></testsuites>' > junit-cypress-exec.xml;};
 }
 
 sub build_cypress_commands {
@@ -373,8 +362,7 @@ sub build_cypress_commands {
     my ( @e2e_tests, @component_tests );
     if (@$spec_files) {
         @e2e_tests = grep { $_ =~ m{^t/cypress/integration} } @$spec_files;
-    }
-    else {
+    } else {
         @component_tests = grep { $_ =~ m{^t/cypress/component} } @$spec_files;
     }
 
@@ -384,9 +372,9 @@ sub build_cypress_commands {
         "\n",
         map {
             sprintf "export %s=%s;", $_,
-              ( defined $env->{$_} ? $env->{$_} =~ s|"|\\"|gr : q{} )
-          }
-          keys %$env
+                ( defined $env->{$_} ? $env->{$_} =~ s|"|\\"|gr : q{} )
+            }
+            keys %$env
     ) . "\n";
 
     my $cypress_options = sprintf q{\
@@ -394,12 +382,12 @@ sub build_cypress_commands {
         --env KOHA_USER=%s,KOHA_PASS=%s \
         --reporter junit \
         --reporter-options 'mochaFile=junit-cypress-[hash].xml,toConsole=true'},
-      $env->{KOHA_USER}, $env->{KOHA_PASS};
+        $env->{KOHA_USER}, $env->{KOHA_PASS};
 
     my $end_cmd =
-      sprintf q{"; err=$?; if [ $err -eq 0 ]; then echo all good; elif [ $err -eq 127 ]; then }
-      . generate_junit_failure()
-      . q{ else echo "Cypress returned error code '$err'"; fi; exit $err; };
+          sprintf q{"; err=$?; if [ $err -eq 0 ]; then echo all good; elif [ $err -eq 127 ]; then }
+        . generate_junit_failure()
+        . q{ else echo "Cypress returned error code '$err'"; fi; exit $err; };
 
     if ( !@$spec_files || @e2e_tests ) {
         my $e2e_cmd = sprintf(
@@ -435,15 +423,12 @@ sub build_cypress_commands {
 
 sub get_commands_to_rebuild_transient_instances {
     my $misc4dev_dir = dirname(__FILE__);
-    return (
-        qq{perl $misc4dev_dir/rebuild_transient_instances.pl --op create --count } . ( $prove_cpus + 1 )
-    );
+    return ( qq{perl $misc4dev_dir/rebuild_transient_instances.pl --op create --count } . ( $prove_cpus + 1 ) );
 }
-
 
 sub get_commands_to_reset_db {
     return (
-        qq{koha-mysql $instance -e "DROP DATABASE koha_$instance" || true}, # Don't fail if the DB does not exist
+        qq{koha-mysql $instance -e "DROP DATABASE koha_$instance" || true},    # Don't fail if the DB does not exist
         qq{mysql -h db -u koha_$instance -p$db_password -e"CREATE DATABASE koha_$instance"},
         q{flush_memcached},
         q{sudo service apache2 restart},
