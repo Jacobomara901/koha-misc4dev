@@ -22,6 +22,7 @@ use File::Temp qw( tempdir );
 use Getopt::Long;
 use IO::Socket::INET qw( INADDR_LOOPBACK inet_ntoa );
 use IPC::Cmd         qw( run );
+use Parallel::ForkManager;
 use Pod::Usage;
 use Sys::CPU        qw( cpu_count );
 use Term::ANSIColor qw(:constants);
@@ -180,6 +181,16 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
     symlink '/bin/true', "$request_dir/koha-disable"
         or die speak( "Cannot create the koha-disable stub: $!", 'ERROR' );
     my @created_instances;
+    my @reserved_sockets;
+    my $failures = 0;
+    my $pm       = Parallel::ForkManager->new( cpu_count() );
+    $pm->set_waitpid_blocking_sleep(0);
+    $pm->run_on_finish(
+        sub {
+            my ( $pid, $exit_code, $ident, $signal ) = @_;
+            $failures++ if $exit_code || $signal;
+        }
+    );
     for ( my $i = 0 ; $i < $count ; $i++ ) {
         $ENV{KOHA_INSTANCE} = sprintf 'transientdev_%x', int( rand(268435455) );
         my $instance = $ENV{KOHA_INSTANCE};
@@ -203,7 +214,7 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
 
         speak( "Creating instance", 'INFO2' );
         my $elasticsearch_server = $env->{ELASTIC_SERVER};
-        my $memcached_port       = free_local_port();
+        my $memcached_port       = free_local_socket()->sockport();
         my $memcached_server     = "127.0.0.1:$memcached_port";
 
         $cmd = qq{cp -v /kohadevbox/templates/koha-conf-site.xml.in /etc/koha/koha-conf-site.xml.in};
@@ -220,6 +231,13 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
             qq{memcached -d -l 127.0.0.1 -p $memcached_port -m 64 -t 1 -u $instance-koha -P /run/koha/$instance/memcached.pid};
         run_cmd( $cmd, { sudo => 1 } );
 
+        my ( $intranet_sock, $opac_sock ) = ( free_local_socket(), free_local_socket() );
+        my ( $intranet_port, $opac_port ) = ( $intranet_sock->sockport(), $opac_sock->sockport() );
+        push @reserved_sockets, $intranet_sock, $opac_sock;
+        push @created_instances, $instance;
+
+        $pm->start and next;
+
         speak( "Creating empty schema and user", 'INFO2' );
         execute_sql_statement(qq{CREATE DATABASE IF NOT EXISTS `$db_name`});
         execute_sql_statement(qq{CREATE USER IF NOT EXISTS `$db_user`\@'%' IDENTIFIED BY '$db_password'});
@@ -232,25 +250,6 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         run_cmd($cmd);
 
         speak( "Configuring apache2", 'INFO2' );
-        my $intranet_sock = IO::Socket::INET->new(
-            Proto     => 'tcp',
-            LocalAddr => inet_ntoa(INADDR_LOOPBACK),
-            LocalPort => 0,
-            Listen    => 1,
-            ReuseAddr => 1,
-        ) or die speak( "Cannot bind: $IO::Socket::errstr", 'ERROR' );
-        my $intranet_port = $intranet_sock->sockport();
-        my $opac_sock     = IO::Socket::INET->new(
-            Proto     => 'tcp',
-            LocalAddr => inet_ntoa(INADDR_LOOPBACK),
-            LocalPort => 0,
-            Listen    => 1,
-            ReuseAddr => 1,
-        ) or die speak( "Cannot bind: $IO::Socket::errstr", 'ERROR' );
-        my $opac_port = $opac_sock->sockport();
-        close($intranet_sock);
-        close($opac_sock);
-
         $cmd = qq{sed -i '1iListen $intranet_port' /etc/apache2/sites-available/$instance.conf};
         run_cmd( $cmd, { sudo => 1 } );
         $cmd = qq{sed -i '1iListen $opac_port' /etc/apache2/sites-available/$instance.conf};
@@ -333,7 +332,6 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         speak( "Enable site", 'INFO2' );
         $cmd = qq{a2ensite $instance.conf};
         run_cmd( $cmd, { sudo => 1 } );
-        push @created_instances, $instance;
 
         speak( "Changing mode of files", 'INFO2' );
         my $chmod_directories_a_plus_rx = join ' ', (
@@ -397,7 +395,11 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         );
 
         speak( "Created transient instance $instance", 'SUCCESS' );
+        $pm->finish;
     }
+    $pm->wait_all_children;
+    close $_ for @reserved_sockets;
+    die speak( "$failures instance(s) could not be created", 'ERROR' ) if $failures;
 
     speak( "Starting Zebra for instances", 'INFO' );
     $cmd = join ' ', 'koha-zebra --start', @created_instances;
@@ -455,16 +457,14 @@ sub filtered_env {
     };
 }
 
-sub free_local_port {
-    my $socket = IO::Socket::INET->new(
+sub free_local_socket {
+    return IO::Socket::INET->new(
         Proto     => 'tcp',
         LocalAddr => inet_ntoa(INADDR_LOOPBACK),
         LocalPort => 0,
         Listen    => 1,
         ReuseAddr => 1,
-    ) or die speak( "Cannot bind: $IO::Socket::errstr", 'ERROR' );
-
-    return $socket->sockport();
+    ) || die speak( "Cannot bind: $IO::Socket::errstr", 'ERROR' );
 }
 
 sub find_in {
