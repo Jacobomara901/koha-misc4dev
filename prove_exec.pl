@@ -55,6 +55,9 @@ ACQUIRE:
     source("/var/lib/koha/$locked_instance/.bashrc");
     my $envk = join ',', keys %ENV;
 
+    my $needs_worker = opens_koha_pages($test_file);
+    control_worker( 'start', $locked_instance ) if $needs_worker;
+
     my @cmd = (
         '/usr/bin/sudo',
         "--preserve-env=$envk",
@@ -62,6 +65,8 @@ ACQUIRE:
         '/usr/bin/perl', $test_file,
     );
     $rc = system(@cmd);
+
+    control_worker( 'stop', $locked_instance ) if $needs_worker;
 
     flock( $locked_fh, LOCK_UN ) if $locked_fh;
     close $locked_fh             if $locked_fh;
@@ -80,8 +85,27 @@ if ( $rc == -1 ) {
     exit( $rc >> 8 );
 }
 
+sub control_worker {
+    my ( $action, $instance ) = @_;
+
+    return system("/usr/bin/sudo koha-worker --all-queues --$action $instance >/dev/null 2>&1");
+}
+
 sub list_transient_instances {
     return map { basename($_) } grep { -d } glob('/etc/koha/sites/transientdev*');
+}
+
+sub opens_koha_pages {
+    my ($file) = @_;
+
+    open my $fh, '<', $file
+        or return 0;
+
+    while ( my $line = <$fh> ) {
+        return 1 if $line =~ /KOHA_(?:INTRANET|OPAC)_URL|t::lib::Selenium/;
+    }
+
+    return 0;
 }
 
 sub source {

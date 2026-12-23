@@ -121,10 +121,8 @@ if ( $count < 1 ) {
     exit(0);
 }
 
-speak( "Stopping apache2, koha-common", 'INFO' );
+speak( "Stopping apache2", 'INFO' );
 $cmd = q{service apache2 stop};
-run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
-$cmd = q{service koha-common stop};
 run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
 
 if ( $op eq 'destroy' || $op eq 'recreate' ) {
@@ -167,6 +165,10 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
     my $db_hostname     = $env->{DB_HOSTNAME};
     my $source_instance = $env->{KOHA_INSTANCE};
     my $source_db_name  = $env->{DB_NAME};
+
+    speak( "Stopping indexer for $source_instance", 'INFO' );
+    $cmd = qq{koha-indexer --stop $source_instance};
+    run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
 
     for ( my $i = 0 ; $i < $count ; $i++ ) {
         $ENV{KOHA_INSTANCE} = sprintf 'transientdev_%x', int( rand(268435455) );
@@ -314,10 +316,6 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         run_cmd( $cmd, { sudo => 1 } );
         $cmd = qq{koha-enable $instance};
         run_cmd( $cmd, { sudo => 1 } );
-        $cmd = qq{koha-indexer --start $instance};
-        run_cmd( $cmd, { sudo => 1 } );
-        $cmd = qq{koha-worker --all-queues --start $instance};
-        run_cmd( $cmd, { sudo => 1 } );
         $cmd = qq{koha-zebra --start $instance};
         run_cmd( $cmd, { sudo => 1 } );
 
@@ -385,6 +383,10 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         speak( "Created transient instance $instance", 'SUCCESS' );
     }
 
+    speak( "Starting indexer for $source_instance", 'INFO' );
+    $cmd = qq{koha-indexer --start $source_instance};
+    run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
+
     speak( "Tidying up after creating instances", 'INFO' );
     my $passwd_files  = join ' ', glob "/etc/koha/passwd_transientdev*";
     my $request_files = join ' ', glob "$pwd/transientdev*-db-request.txt";
@@ -396,10 +398,8 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
     my %ENV = %OLDENV;
 }
 
-speak( "Starting apache2, koha-common", 'INFO' );
+speak( "Starting apache2", 'INFO' );
 $cmd = q{service apache2 restart};
-run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
-$cmd = q{service koha-common start};
 run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
 
 sub execute_sql_statement {
