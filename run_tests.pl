@@ -172,7 +172,8 @@ if ($run_db_upgrade_only) {
         map { { command => $_, abort_on_failure => 1 } } get_commands_to_compare_db();
 } else {
     @prove_rules = ( 'par=t/db_dependent/00-strict.t', 'par=xt/tt_tidy.t', "$db_parallelism_rule=t/db_dependent/**.t" );
-    @prove_opts  = ( '--timer',                        '--harness=TAP::Harness::JUnit', '--recurse' );
+    push @prove_rules, 'par=t/**.t', 'par=xt/**.t' if $db_parallelism_rule eq 'par';
+    @prove_opts = ( '--timer', '--harness=TAP::Harness::JUnit', '--recurse' );
 }
 
 if ($run_light_test_suite) {
