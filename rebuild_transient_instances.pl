@@ -137,6 +137,12 @@ if ( $op eq 'destroy' || $op eq 'recreate' ) {
         $cmd = qq{a2dissite $instance.conf};
         run_cmd( $cmd, { sudo => 1 } );
 
+        speak( "Stopping memcached", 'INFO2' );
+        $cmd = qq{pkill --pidfile /run/koha/$instance/memcached.pid};
+        run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
+        $cmd = qq{pidwait --pidfile /run/koha/$instance/memcached.pid};
+        run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
+
         speak( "Removing Koha instance", 'INFO2' );
         $cmd = qq{koha-remove $instance};
         run_cmd( $cmd, { sudo => 1 } );
@@ -195,7 +201,8 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
 
         speak( "Creating instance", 'INFO2' );
         my $elasticsearch_server = $env->{ELASTIC_SERVER};
-        my $memcached_server     = $env->{MEMCACHED_SERVER};
+        my $memcached_port       = free_local_port();
+        my $memcached_server     = "127.0.0.1:$memcached_port";
 
         $cmd = qq{cp -v /kohadevbox/templates/koha-conf-site.xml.in /etc/koha/koha-conf-site.xml.in};
         run_cmd( $cmd, { sudo => 1 } );
@@ -205,6 +212,11 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         chdir $request_dir;
         run_cmd( $cmd, { sudo => 1 } );
         chdir $old_pwd;
+
+        speak( "Starting memcached", 'INFO2' );
+        $cmd =
+            qq{memcached -d -l 127.0.0.1 -p $memcached_port -m 64 -t 1 -u $instance-koha -P /run/koha/$instance/memcached.pid};
+        run_cmd( $cmd, { sudo => 1 } );
 
         speak( "Creating empty schema and user", 'INFO2' );
         execute_sql_statement(qq{CREATE DATABASE IF NOT EXISTS `$db_name`});
@@ -259,6 +271,7 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         $env->{KOHA_INSTANCE}     = $instance;
         $env->{KOHA_INTRANET_URL} = $koha_intranet_url;
         $env->{KOHA_OPAC_URL}     = $koha_opac_url;
+        $env->{MEMCACHED_SERVER}  = $memcached_server;
         $env->{PATH}              = $path;
         $env->{PERL5LIB}          = $perl5lib;
 
@@ -442,6 +455,18 @@ sub filtered_env {
         PERL5LIB        => $ENV{PERL5LIB}        || '/kohadevbox/koha:/kohadevbox/koha/lib:/kohadevbox/qa-test-tools',
         USE_EXISTING_DB => $ENV{USE_EXISTING_DB} || '',
     };
+}
+
+sub free_local_port {
+    my $socket = IO::Socket::INET->new(
+        Proto     => 'tcp',
+        LocalAddr => inet_ntoa(INADDR_LOOPBACK),
+        LocalPort => 0,
+        Listen    => 1,
+        ReuseAddr => 1,
+    ) or die speak( "Cannot bind: $IO::Socket::errstr", 'ERROR' );
+
+    return $socket->sockport();
 }
 
 sub find_in {
