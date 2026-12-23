@@ -170,6 +170,7 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
     $cmd = qq{koha-indexer --stop $source_instance};
     run_cmd( $cmd, { sudo => 1, ignore_errors => 1 } );
 
+    my @created_instances;
     for ( my $i = 0 ; $i < $count ; $i++ ) {
         $ENV{KOHA_INSTANCE} = sprintf 'transientdev_%x', int( rand(268435455) );
         my $instance = $ENV{KOHA_INSTANCE};
@@ -311,13 +312,10 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         $cmd = qq{koha-z3950-responder --disable $instance};
         run_cmd( $cmd, { sudo => 1 } );
 
-        speak( "Enable instance", 'INFO2' );
+        speak( "Enable site", 'INFO2' );
         $cmd = qq{a2ensite $instance.conf};
         run_cmd( $cmd, { sudo => 1 } );
-        $cmd = qq{koha-enable $instance};
-        run_cmd( $cmd, { sudo => 1 } );
-        $cmd = qq{koha-zebra --start $instance};
-        run_cmd( $cmd, { sudo => 1 } );
+        push @created_instances, $instance;
 
         speak( "Changing mode of files", 'INFO2' );
         my $chmod_directories_a_plus_rx = join ' ', (
@@ -382,6 +380,14 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
 
         speak( "Created transient instance $instance", 'SUCCESS' );
     }
+
+    speak( "Enabling instances", 'INFO' );
+    $cmd = join ' ', 'koha-enable', @created_instances;
+    run_cmd( $cmd, { sudo => 1 } );
+
+    speak( "Starting Zebra for instances", 'INFO' );
+    $cmd = join ' ', 'koha-zebra --start', @created_instances;
+    run_cmd( $cmd, { sudo => 1 } );
 
     speak( "Starting indexer for $source_instance", 'INFO' );
     $cmd = qq{koha-indexer --start $source_instance};
