@@ -431,8 +431,9 @@ sub get_commands_to_reset_db {
         qq{koha-mysql $instance -e "DROP DATABASE koha_$instance" || true},    # Don't fail if the DB does not exist
         qq{mysql -h db -u koha_$instance -p$db_password -e"CREATE DATABASE koha_$instance"},
         q{flush_memcached},
-        q{sudo service apache2 restart},
-        q{sudo service koha-common restart}
+        qq{sudo koha-plack --reload --quiet $instance},
+        qq{sudo koha-worker --restart --quiet --all-queues $instance},
+        qq{sudo koha-indexer --restart --quiet $instance},
     );
 }
 
