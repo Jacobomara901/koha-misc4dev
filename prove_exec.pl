@@ -24,7 +24,8 @@ use Time::HiRes    qw(usleep);
 
 die "ERROR: no test file provided"
     unless scalar @ARGV;
-my $test_file = $ARGV[0];
+my $test_file   = $ARGV[0];
+my $run_cypress = $test_file eq '--cypress';
 
 my $rc;
 my $dont_use_transient_dbs = $ENV{DONT_USE_TRANSIENT_DBS} || '';
@@ -52,10 +53,12 @@ ACQUIRE:
         usleep(10_000);
     }
 
+    my $home = $ENV{HOME};
     source("/var/lib/koha/$locked_instance/.bashrc");
+    $ENV{HOME} = $home if $run_cypress;
     my $envk = join ',', keys %ENV;
 
-    my $needs_services = opens_koha_pages($test_file);
+    my $needs_services = $run_cypress || opens_koha_pages($test_file);
     control_services( 'start', $locked_instance ) if $needs_services;
 
     my @cmd = (
@@ -64,6 +67,10 @@ ACQUIRE:
         "--user=$locked_instance-koha",
         '/usr/bin/perl', $test_file,
     );
+    if ($run_cypress) {
+        my ($index) = grep { $instances[$_] eq $locked_instance } 0 .. $#instances;
+        @cmd = ( 'xvfb-run', '--server-num', 100 + $index, 'yarn', 'cypress', 'run', @ARGV[ 1 .. $#ARGV ] );
+    }
     $rc = system(@cmd);
 
     control_services( 'stop', $locked_instance ) if $needs_services;

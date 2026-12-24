@@ -40,6 +40,7 @@ my (
     $run_only,                     $ci_incremental_runs,
     $ci_incremental_runs_token,    $ci_incremental_runs_report,
     $ci_incremental_runs_repo_url, $dont_use_transient_dbs,
+    $cypress_cpus,
 );
 GetOptions(
     'h|help'                  => \$help,
@@ -56,6 +57,7 @@ GetOptions(
     'selenium-port=s'         => \$selenium_port,
     'prove-cpus=s'            => \$prove_cpus,
     'prove-exec=s'            => \$prove_exec,
+    'cypress-cpus=s'          => \$cypress_cpus,
     'with-coverage'           => \$with_coverage,
     'run-all-tests'           => \$run_all_tests,
     'run-all-perl-tests'      => \$run_all_perl_tests,
@@ -95,6 +97,7 @@ $selenium_addr                ||= $ENV{SELENIUM_ADDR}                    || 'sel
 $selenium_port                ||= $ENV{SELENIUM_PORT}                    || 4444;
 $prove_cpus                   ||= $ENV{KOHA_PROVE_CPUS}                  || ( cpu_count() - 1 );
 $prove_exec                   ||= $ENV{KOHA_PROVE_EXEC}                  || '/kohadevbox/misc4dev/prove_exec.pl';
+$cypress_cpus                 ||= $ENV{KOHA_CYPRESS_CPUS}                || 2;
 $with_coverage                ||= $ENV{COVERAGE}                         || 0;
 $ci_incremental_runs          ||= $ENV{KOHA_CI_INCREMENTAL_RUNS}         || '';
 $ci_incremental_runs_token    ||= $ENV{KOHA_CI_INCREMENTAL_RUNS_TOKEN}   || '';
@@ -102,7 +105,8 @@ $ci_incremental_runs_report   ||= $ENV{KOHA_CI_INCREMENTAL_RUNS_REPORT}  || '';
 $ci_incremental_runs_repo_url ||= $ENV{KOHA_CI_INCREMENTAL_RUN_REPO_URL} || '';
 $dont_use_transient_dbs       ||= $ENV{DONT_USE_TRANSIENT_DBS}           || '';
 
-$prove_cpus = 1 if $prove_cpus < 1;
+$prove_cpus   = 1 if $prove_cpus < 1;
+$cypress_cpus = 1 if $cypress_cpus < 1;
 
 pod2usage("Cannot run tests, koha-dir does not seem to be a Koha src directory")
     unless -f "$koha_dir/Koha.pm";
@@ -392,18 +396,18 @@ sub build_cypress_commands {
         . q{ else echo "Cypress returned error code '$err'"; fi; exit $err; };
 
     if ( !@$spec_files || @e2e_tests ) {
-        my $e2e_cmd = sprintf(
-            qq{%s yarn cypress run %s %s;%s},
-            $start_cmd,
+        my $e2e_cmd = $dont_use_transient_dbs eq 'yes'
+            ? sprintf(
+            q{yarn cypress run %s %s},
             $cypress_options,
             (
                 @e2e_tests
                 ? sprintf( q{--spec } . join( q{ --spec }, @e2e_tests ) )
                 : q{}
-            ),
-            $end_cmd,
-        );
-        push @commands, $e2e_cmd;
+            )
+            )
+            : build_transient_cypress_command( $cypress_options, @e2e_tests );
+        push @commands, qq{$start_cmd $e2e_cmd;$end_cmd};
     }
     if ( -d 't/cypress/component' && ( !@$spec_files || @component_tests ) ) {
         my $component_cmd = sprintf(
@@ -423,9 +427,26 @@ sub build_cypress_commands {
     return @commands;
 }
 
+sub build_transient_cypress_command {
+    my ( $cypress_options, @specs ) = @_;
+
+    @specs = map { chomp; $_ } qx{find t/cypress/integration -type f} unless @specs;
+
+    my ( $i, @groups ) = (0);
+    push @{ $groups[ $i++ % $cypress_cpus ] }, $_ for sort { -s $b <=> -s $a } @specs;
+
+    return sprintf(
+        q{echo %s | xargs -P %s -n 1 %s --cypress %s --spec},
+        join( ' ', map { join ',', @$_ } @groups ),
+        $cypress_cpus, $prove_exec, $cypress_options
+    );
+}
+
 sub get_commands_to_rebuild_transient_instances {
     my $misc4dev_dir = dirname(__FILE__);
-    return ( qq{perl $misc4dev_dir/rebuild_transient_instances.pl --op create --count } . ( $prove_cpus + 1 ) );
+    my $count        = $prove_cpus + 1;
+    $count = $cypress_cpus if $cypress_cpus > $count;
+    return (qq{perl $misc4dev_dir/rebuild_transient_instances.pl --op create --count $count});
 }
 
 sub get_commands_to_reset_db {
@@ -503,7 +524,7 @@ run_tests.pl - Script to run Koha test files
 
 =head1 SYNOPSIS
 
-./run_tests.pl --instance=kohadev --db-password=password --koha-dir=/kohadevbox/koha --intranet-base-url=http://koha:8081 --opac-base-url=http://koha:8080 --koha-user=koha --koha-pass=koha --node-path=/kohadevbox/node_modules --selenium-addr=selenium --selenium-port=4444 [--prove-cpus=4] [--prove-exec=/kohadevbox/misc4dev/prove_exec.pl] [--run-all-tests --run-all-perl-tests --run-light-test-suite --run-elastic-tests-only --run-selenium-tests-only --run-only] [--with-coverage]
+./run_tests.pl --instance=kohadev --db-password=password --koha-dir=/kohadevbox/koha --intranet-base-url=http://koha:8081 --opac-base-url=http://koha:8080 --koha-user=koha --koha-pass=koha --node-path=/kohadevbox/node_modules --selenium-addr=selenium --selenium-port=4444 [--prove-cpus=4] [--prove-exec=/kohadevbox/misc4dev/prove_exec.pl] [--cypress-cpus=2] [--run-all-tests --run-all-perl-tests --run-light-test-suite --run-elastic-tests-only --run-selenium-tests-only --run-only] [--with-coverage]
 
 =head1 DESCRIPTION
 
@@ -575,6 +596,12 @@ Can be set using KOHA_INSTANCE.
 
 The script to use to wrap any prove job, if you don't want to use prove_exec.pl
 prove passes the present test file in as $ARGV[0], so your script should eventually execute that variable
+
+=item B<--cypress-cpus>
+
+Number of Cypress processes to run in parallel, each on its own transient instance. Default to 2.
+Can be set using KOHA_CYPRESS_CPUS.
+Not used if DONT_USE_TRANSIENT_DBS is set to "yes", Cypress then runs once on the main instance.
 
 =item B<--run-all-tests>
 
