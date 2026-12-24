@@ -283,6 +283,10 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
             run_cmd( $cmd, { cmd_prefix => q{/bin/sh -c '}, cmd_suffix => q{'}, sudo => 1 } );
         }
 
+        speak( "Allowing git to read the Koha repository", 'INFO2' );
+        $cmd = qq{git config --file /var/lib/koha/$instance/.gitconfig safe.directory "*"};
+        run_cmd( $cmd, { sudo => 1 } );
+
         speak( "Running koha-gitify over koha-conf.xml", 'INFO2' );
         chdir( $build_dir . '/gitify' );
 
