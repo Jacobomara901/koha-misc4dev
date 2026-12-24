@@ -259,8 +259,8 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         $cmd = qq{sed -i -z 's/:80/:$opac_port/1' /etc/apache2/sites-available/$instance.conf};
         run_cmd( $cmd, { sudo => 1 } );
 
-        my $koha_intranet_url = "http://localhost:$intranet_port";
-        my $koha_opac_url     = "http://localhost:$opac_port";
+        my $koha_intranet_url = "http://koha:$intranet_port";
+        my $koha_opac_url     = "http://koha:$opac_port";
 
         speak( "Populating .bashrc file", 'INFO2' );
         $env->{DB_HOSTNAME}       = $db_hostname;
