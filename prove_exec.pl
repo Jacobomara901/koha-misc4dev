@@ -95,6 +95,7 @@ if ( $rc == -1 ) {
 sub control_services {
     my ( $action, $instance ) = @_;
 
+    system("/usr/bin/sudo koha-indexer --$action $instance >/dev/null 2>&1");
     system("/usr/bin/sudo koha-worker --all-queues --$action $instance >/dev/null 2>&1");
     system("/usr/bin/sudo koha-plack --$action $instance >/dev/null 2>&1");
     return;
