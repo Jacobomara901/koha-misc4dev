@@ -329,6 +329,12 @@ if ( $op eq 'create' || $op eq 'recreate' ) {
         $cmd = qq{koha-z3950-responder --disable $instance};
         run_cmd( $cmd, { sudo => 1 } );
 
+        speak( "Configuring Plack", 'INFO2' );
+        $cmd = qq{sed -i 's/\${PLACK_WORKERS}/2/; s/\${PLACK_MAX_REQUESTS}/50/' /etc/koha/sites/$instance/koha-conf.xml};
+        run_cmd( $cmd, { sudo => 1 } );
+        $cmd = qq{koha-plack --enable $instance};
+        run_cmd( $cmd, { sudo => 1 } );
+
         speak( "Enable site", 'INFO2' );
         $cmd = qq{a2ensite $instance.conf};
         run_cmd( $cmd, { sudo => 1 } );

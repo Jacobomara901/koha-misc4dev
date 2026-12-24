@@ -55,8 +55,8 @@ ACQUIRE:
     source("/var/lib/koha/$locked_instance/.bashrc");
     my $envk = join ',', keys %ENV;
 
-    my $needs_worker = opens_koha_pages($test_file);
-    control_worker( 'start', $locked_instance ) if $needs_worker;
+    my $needs_services = opens_koha_pages($test_file);
+    control_services( 'start', $locked_instance ) if $needs_services;
 
     my @cmd = (
         '/usr/bin/sudo',
@@ -66,7 +66,7 @@ ACQUIRE:
     );
     $rc = system(@cmd);
 
-    control_worker( 'stop', $locked_instance ) if $needs_worker;
+    control_services( 'stop', $locked_instance ) if $needs_services;
 
     flock( $locked_fh, LOCK_UN ) if $locked_fh;
     close $locked_fh             if $locked_fh;
@@ -85,10 +85,12 @@ if ( $rc == -1 ) {
     exit( $rc >> 8 );
 }
 
-sub control_worker {
+sub control_services {
     my ( $action, $instance ) = @_;
 
-    return system("/usr/bin/sudo koha-worker --all-queues --$action $instance >/dev/null 2>&1");
+    system("/usr/bin/sudo koha-worker --all-queues --$action $instance >/dev/null 2>&1");
+    system("/usr/bin/sudo koha-plack --$action $instance >/dev/null 2>&1");
+    return;
 }
 
 sub list_transient_instances {
