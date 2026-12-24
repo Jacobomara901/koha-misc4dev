@@ -17,6 +17,7 @@
 
 use Modern::Perl;
 use File::Basename qw( dirname );
+use File::Temp     qw( tempfile );
 use File::chdir;
 use IPC::Cmd qw( run );
 use Sys::CPU qw( cpu_count );
@@ -25,6 +26,7 @@ use Getopt::Long;
 use Pod::Usage;
 
 our ( $instance, $db_password );
+my ( $EXIT_FAILURE, $EXIT_ABORT ) = ( 1, 2 );
 my (
     $help,                         $koha_dir,
     $intranet_base_url,            $opac_base_url,
@@ -134,7 +136,7 @@ my $env = {
 
 $CWD = $koha_dir;
 
-my @commands;
+my ( @commands, @main_instance_commands );
 
 my $db_parallelism_rule = 'seq';
 unless ( $dont_use_transient_dbs eq 'yes' ) {
@@ -147,9 +149,9 @@ if ($with_coverage) {
 }
 
 if ( $run_all_tests || $run_all_perl_tests || $run_selenium_tests_only ) {
-    push @commands, get_commands_to_reset_db();
+    push @main_instance_commands, get_commands_to_reset_db();
 
-    push @commands,
+    push @main_instance_commands,
         build_prove_command(
         {
             env         => $env,
@@ -157,12 +159,12 @@ if ( $run_all_tests || $run_all_perl_tests || $run_selenium_tests_only ) {
         }
         );
 
-    push @commands, get_commands_to_reset_db();
+    push @main_instance_commands, get_commands_to_reset_db();
 }
 
 if ( $run_all_tests || $run_all_perl_tests ) {
-    push @commands, get_commands_to_upgrade_db();
-    push @commands, get_commands_to_reset_db();
+    push @main_instance_commands, get_commands_to_upgrade_db();
+    push @main_instance_commands, get_commands_to_reset_db();
 }
 
 my ( @prove_rules, @prove_opts, @prove_files, @cypress_files );
@@ -218,7 +220,7 @@ if ($run_light_test_suite) {
     @prove_files = map { chomp; $_ }
         qx{ ( find t/db_dependent/selenium -name '*.t' -not -name '00-onboarding.t' | sort ) ; ( find t xt -name '*.t' -not -path "t/db_dependent/selenium/*" | shuf ) };
 } elsif ($run_only) {
-    push @commands, get_commands_to_reset_db();
+    push @main_instance_commands, get_commands_to_reset_db();
     @prove_files = ('t/db_dependent/selenium/01-installation.t');
     if ( $run_only =~ m{\.ts$} ) {
 
@@ -245,11 +247,11 @@ if (@prove_files) {
         }
     }
     if ($found) {
-        push @commands,
+        push @main_instance_commands,
             {
             command => build_prove_command(
                 {
-                    env         => $env,
+                    env         => { %$env, JUNIT_OUTPUT_FILE => 'junit_installation.xml' },
                     prove_cpus  => $prove_cpus,
                     prove_rules => \@prove_rules,
                     prove_opts  => \@prove_opts,
@@ -259,19 +261,26 @@ if (@prove_files) {
             abort_on_failure => 1
             };
     }
+}
 
-    if (@prove_files) {    # If there are remaining files, ie. if not only running one cypress test
-        push @commands, build_prove_command(
-            {
-                env         => $env,
-                prove_cpus  => $prove_cpus,
-                prove_exec  => $prove_exec,
-                prove_rules => \@prove_rules,
-                prove_opts  => \@prove_opts,
-                prove_files => \@prove_files,
-            }
-        );
-    }
+my @tests_commands;
+if (@prove_files) {    # If there are remaining files, ie. if not only running one cypress test
+    push @tests_commands, build_prove_command(
+        {
+            env         => $env,
+            prove_cpus  => $prove_cpus,
+            prove_exec  => $prove_exec,
+            prove_rules => \@prove_rules,
+            prove_opts  => \@prove_opts,
+            prove_files => \@prove_files,
+        }
+    );
+}
+
+if ( @main_instance_commands && @tests_commands && $dont_use_transient_dbs ne 'yes' ) {
+    push @commands, { main_instance => \@main_instance_commands, tests => \@tests_commands };
+} else {
+    push @commands, @main_instance_commands, @tests_commands;
 }
 
 if (   $run_all_tests
@@ -301,24 +310,7 @@ sub run_cmd {
     return @$stdout_buf;
 }
 
-my $error = 0;
-for my $cmd (@commands) {
-    my $command = $cmd;
-    my $abort_on_failure;
-    if ( ref($cmd) && ref($cmd) eq 'HASH' ) {
-        $command          = $cmd->{command};
-        $abort_on_failure = $cmd->{abort_on_failure};
-    }
-    my ( $success, $error_message, $full_buf, $stdout_buf, $stderr_buf ) = run( command => $command, verbose => 1 );
-    unless ($success) {
-        if ($abort_on_failure) {
-            die $error_message unless $success;
-        }
-
-        warn "Previous command in error: $error_message";
-        $error = $error_message;
-    }
-}
+my $error = run_commands( \@commands );
 
 if ($with_coverage) {
     my @coverage_commands = (
@@ -332,6 +324,105 @@ if ($with_coverage) {
 }
 
 $error && die $error;
+
+sub run_commands {
+    my ($commands) = @_;
+
+    my $error = 0;
+    for my $cmd (@$commands) {
+        my $is_parallel = ref($cmd) && $cmd->{main_instance};
+        $error = ( $is_parallel ? run_in_parallel($cmd) : run_command($cmd) ) || $error;
+    }
+    return $error;
+}
+
+sub run_command {
+    my ($cmd) = @_;
+
+    my $command          = ref($cmd) ? $cmd->{command}          : $cmd;
+    my $abort_on_failure = ref($cmd) ? $cmd->{abort_on_failure} : 0;
+
+    my ( $success, $error_message ) = run( command => $command, verbose => 1 );
+    return 0 if $success;
+
+    die $error_message if $abort_on_failure;
+
+    warn "Previous command in error: $error_message";
+    return $error_message;
+}
+
+sub run_in_parallel {
+    my ($params) = @_;
+
+    my ( $log_fh, $log_file ) = tempfile( UNLINK => 1 );
+    say "Running the commands of the main instance in parallel with the tests, their output is shown at the end";
+
+    my $main_instance_pid = start_commands( $params->{main_instance}, $log_fh );
+    my $tests_pid         = start_commands( $params->{tests} );
+
+    my %exit_code;
+    while ( keys %exit_code < 2 ) {
+        my $pid = wait;
+        $exit_code{$pid} = $? >> 8 || ( $? ? $EXIT_ABORT : 0 );
+        last if $pid == $main_instance_pid && $exit_code{$pid} == $EXIT_ABORT;
+    }
+
+    my $abort = $exit_code{$main_instance_pid} == $EXIT_ABORT;
+    if ( $abort && !defined $exit_code{$tests_pid} ) {
+        kill_process_tree($tests_pid);
+        waitpid $tests_pid, 0;
+    }
+
+    say "Output of the commands of the main instance:";
+    open my $fh, '<', $log_file or die "Cannot read $log_file: $!";
+    print while <$fh>;
+    close $fh;
+
+    die "The commands of the main instance failed, the other tests were stopped\n" if $abort;
+
+    return "The commands of the main instance failed\n" if $exit_code{$main_instance_pid};
+    return "The tests failed\n"                         if $exit_code{$tests_pid};
+    return 0;
+}
+
+sub start_commands {
+    my ( $commands, $output_fh ) = @_;
+
+    STDOUT->flush;
+    my $pid = fork;
+    die "Cannot fork: $!" unless defined $pid;
+    return $pid if $pid;
+
+    if ($output_fh) {
+        open STDOUT, '>&', $output_fh or die "Cannot redirect STDOUT: $!";
+        open STDERR, '>&', $output_fh or die "Cannot redirect STDERR: $!";
+        STDOUT->autoflush;
+    }
+
+    my $error = eval { run_commands($commands) };
+    if ($@) {
+        warn $@;
+        exit $EXIT_ABORT;
+    }
+    exit( $error ? $EXIT_FAILURE : 0 );
+}
+
+sub kill_process_tree {
+    my ($root_pid) = @_;
+
+    my %children;
+    for my $line (qx{ps -eo pid=,ppid=}) {
+        my ( $pid, $ppid ) = split ' ', $line;
+        push @{ $children{$ppid} }, $pid;
+    }
+
+    my @pids = ($root_pid);
+    for my $pid (@pids) {
+        push @pids, @{ $children{$pid} || [] };
+    }
+    kill 'KILL', @pids;
+    return;
+}
 
 sub build_prove_command {
     my ($params)    = @_;
