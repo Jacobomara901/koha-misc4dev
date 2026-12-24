@@ -251,7 +251,6 @@ if (@prove_files) {
                 {
                     env         => $env,
                     prove_cpus  => $prove_cpus,
-                    prove_exec  => $prove_exec,
                     prove_rules => \@prove_rules,
                     prove_opts  => \@prove_opts,
                     prove_files => ['t/db_dependent/selenium/01-installation.t'],
